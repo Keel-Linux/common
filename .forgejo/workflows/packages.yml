@@ -24,7 +24,8 @@
 # validate on the machine, and the units of etcd and CrowdSec after a first
 # installation, a purge, a remove and reinstall, a transition from a unit
 # already enabled, and real version upgrades of the Debian packages and of
-# the overlay. The job writes the policy-rc.d that exits 101 fab installs
+# the overlay; and crowdsec.service started again after its ExecStartPre
+# timed out (common#88). The job writes the policy-rc.d that exits 101 fab installs
 # under. systemd is PID 1 in the container, so the is-active assertions are
 # made as well; the image build's case, no /run/systemd/system, is the one
 # the suite reproduces itself where it needs it. etckeeper is installed
