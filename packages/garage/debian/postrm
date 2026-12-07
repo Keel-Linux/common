@@ -1,0 +1,18 @@
+#!/bin/sh
+# keel-overlay-garage: this script exists so that dpkg keeps the package
+# in the config-files state after a remove. Without one, and with no
+# conffile, a remove forgets the package entirely, and the next
+# installation would be configured as a first one again.
+# A purge keeps /var/lib/garage and the garage user: the directory holds
+# one of the three copies of each object of the store (handbook decision
+# 0103), and the files keep their owner. To delete them is the operator's
+# act, after the layout of the cluster no longer names this node.
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,28 @@
+[Unit]
+Description=Garage: repair the tables and the blocks of this node (0103)
+Documentation=https://garagehq.deuxfleurs.fr/documentation/
+# an upload that was cut leaves a block reference with no block (0103,
+# evidence, finding 3); a repair cleans it. Only on a healthy node:
+# /health answers 200 only when every partition has its quorum
+ConditionPathExists=/etc/garage.toml
+After=garage.service
+
+[Service]
+Type=oneshot
+User=garage
+Group=garage
+ExecCondition=/usr/bin/curl -fsS -o /dev/null --max-time 10 http://[::1]:3903/health
+ExecStart=/usr/bin/garage -c /etc/garage.toml repair --yes tables
+ExecStart=/usr/bin/garage -c /etc/garage.toml repair --yes blocks
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/garage

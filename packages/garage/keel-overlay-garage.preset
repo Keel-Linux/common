@@ -1,0 +1,8 @@
+# keel-overlay-garage: the store and its repair are off until keel spec
+# apply enables the overlay (handbook decision 0041): Debian's presets
+# enable every unit they do not name, on a first boot and on `systemctl
+# preset-all`. The timer has no [Install] and runs only while
+# garage.service wants it; it is named here too, so no preset can turn it
+# on by itself.
+disable garage.service
+disable keel-garage-repair.timer

@@ -18,6 +18,7 @@ directory each, with its own changelog and version, released on its own
 | `coraza/` | `keel-overlay-coraza` | Keel's `libnginx-mod-http-coraza` 0.21.0 and `coreruleset` 4.25.1 (step 5), and `keel-overlay-nginx` | none: an Nginx module; `/usr/lib/keel/overlays/coraza/state` turns it on and off |
 | `anubis/` | `keel-overlay-anubis` | Keel's `anubis` 1.27.0 (step 5), and `keel-overlay-nginx` | `anubis@keel.service` |
 | `syncthing/` | `keel-overlay-syncthing` | Keel's `syncthing` 2.1.6+keel1, the binary alone (0050), and `keel-overlay-wireguard`, which its manifest `requires` | `syncthing.service` |
+| `garage/` | `keel-overlay-garage` | Keel's `garage` (>= 2.6.0), the binary alone, built by the pipeline of 0096 and not published yet, `curl`, and `keel-overlay-wireguard` and `keel-overlay-nginx`, which its manifest `requires` | `garage.service`, and `keel-garage-repair.timer`, part of it |
 
 Every package depends on `keel (>= 0.12.0)`, the first keel that reads
 `manifest_version: 1`, so apt refuses a keel that could not read the
@@ -255,6 +256,79 @@ the ambient capabilities keep the application's owner on a received
 file is proven on unprivileged LXC containers of two sites, as the
 "done when" of 0050 asks; the result is in the pull request of this
 package.
+
+## Garage, the object store that writes by quorum (0103)
+
+The `garage` package of the Keel repository (decision 0096) ships only
+the binary, `/usr/bin/garage`. It must ship no unit and no user: this
+overlay owns them. The package and its repository, `Keel-Linux/garage`,
+do not exist yet, so CI does not install it (below).
+
+The overlay ships:
+
+- `garage.service`: `/usr/bin/garage -c /etc/garage.toml server` as the
+  `garage` user, `Restart=always` every 2 s with no start limit,
+  `LimitNOFILE=65536`, and `ProtectSystem=strict` with write access to
+  `/var/lib/garage` only. `ConditionPathExists=/etc/garage.toml`: keel
+  writes that file from the `object_store` section of the spec (0103,
+  section 7), and with no file the service does not start. The file must
+  be readable by the `garage` group, and keel names
+  `/var/lib/garage/meta` and `/var/lib/garage/data` in it, which
+  postinst makes, 0700 and owned by `garage`.
+- No interface in the unit. Garage binds to the address of the node on
+  the mesh, never to the VIP that the holder also carries on `wg0`
+  (0103, evidence, finding 8). keel orders the unit after the WireGuard
+  interface of the spec with a drop-in, as it does for etcd. Until the
+  address is there, the start fails and systemd tries again.
+- `keel-garage-repair.timer` and its service: once a day, with a random
+  delay of up to 4 h so the 3 zones do not repair together,
+  `garage repair --yes tables` then `garage repair --yes blocks`, as the
+  `garage` user. An upload that was cut leaves a block reference with no
+  block (finding 3). The service runs only when `/health` answers 200
+  (`ExecCondition`): on a node with no quorum it does nothing. The timer
+  follows the vip overlay's: `garage.service` wants it, it is `PartOf`
+  the service and has no `[Install]`.
+- The manifest: 3900 (S3) and 3901 (RPC) with `expose: mesh`, so keel
+  opens them on `wg0` only (0097; a rule added by hand with `nft` does
+  not last, finding 5), and the admin API on `[::1]:3903` with
+  `expose: loopback`. It provides the engine `s3`, so an application can
+  place a service of that engine `embedded`.
+- Two checks. `garage-admin`, a TCP check on 3903, restarts Garage when
+  its admin API does not answer. `garage-health`, `/health` with 200,
+  only alerts: Garage answers 503 there when some partitions have no
+  quorum, also on a node that runs well while 2 of 3 zones are down
+  (measured with v2.6.0), and a restart of that node does not help.
+- `data`: `/var/lib/garage`, `replication: native`, `backup: none`. The
+  three copies protect against the loss of a zone, not against a
+  deletion; the backup set is the application's (0103, section 8).
+
+**The local endpoint is keel's.** The applications reach the store on
+`127.0.0.1:3909`, an Nginx server that sends to the local Garage first
+and to the other zones when it does not answer. Its upstreams are the
+peers of the spec, so keel renders it as
+`/etc/nginx/conf.d/keel-garage-endpoint.conf`, and this package ships
+no Nginx file. This differs from 0103 section 6, which put the file in
+the overlay. The file must say `coraza off;`: Coraza is on for the whole
+`http` block and refuses the S3 PUTs with 403 (finding 6).
+
+The service is installed disabled and stopped, the state of a simple
+installation, and the preset names the service and the timer. An
+upgrade of this package or of the binary (a dpkg trigger on
+`/usr/bin/garage`) try-restarts the service where it runs: one node
+restarts and the 2 other zones keep the quorum. **A purge keeps
+`/var/lib/garage` and the `garage` user**: the directory holds a copy of
+the objects. To delete it is the operator's act, after the layout of
+the cluster no longer names the node.
+
+`tests/overlay-garage.bats` runs in the CI job `garage` on a booted
+trixie container. The overlay is installed there with
+`dpkg --force-depends`, and the suite puts a stub at `/usr/bin/garage`:
+it checks the contents and the dependencies of the package, that keel
+validates the manifest on the machine and in a tree of the three built
+overlays, the user and its directories, the state of a simple
+installation, that the unit does not start with no configuration, that
+the repair runs only when `/health` answers 200, and that a purge keeps
+the objects. A run of the real Garage waits for its package.
 
 ## CrowdSec's identity: work for step 4 (tracker#47)
 

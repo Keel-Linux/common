@@ -1,0 +1,3 @@
+# the binary this unit runs: an upgrade of the garage package restarts the
+# service where it runs, also when that package ships no maintainer script
+interest-noawait /usr/bin/garage

@@ -1,0 +1,29 @@
+keel-overlay-garage (0.1.0) trixie; urgency=medium
+
+  * Initial release: the Garage overlay of handbook decision 0103, the
+    object store that writes by quorum on 2 of 3 zones, for the files of
+    Nextcloud in the cloud modes.
+  * Ships garage.service, which runs /usr/bin/garage of the garage package
+    (decision 0096) as the garage user on /etc/garage.toml. keel writes
+    that file; with no file the service does not start. Restart=always,
+    with no start limit, because the mesh address can come late.
+    ProtectSystem=strict with write access to /var/lib/garage only.
+  * Ships keel-garage-repair.timer: once a day, and only when /health of
+    the node answers 200, garage repair of the tables and of the blocks.
+    An upload that was cut leaves a block reference with no block (0103,
+    evidence, finding 3).
+  * The manifest opens 3900 (S3) and 3901 (RPC) on the mesh only (finding
+    5) and the admin API 3903 on the loopback. It restarts Garage when the
+    admin API does not answer, and only alerts when /health says that the
+    cluster has no quorum: Garage answers 503 there also on a node that
+    runs well. It provides the engine s3.
+  * Ships no Nginx file. This differs from 0103 section 6: keel renders
+    the local endpoint, /etc/nginx/conf.d/keel-garage-endpoint.conf,
+    because its upstreams are the peers of the spec. That file must say
+    "coraza off;" (finding 6).
+  * Depends on keel (>= 0.12.0), as every overlay: a keel that does not
+    know the object_store section refuses it in the spec.
+  * A purge keeps /var/lib/garage and the garage user: the directory holds
+    a copy of the objects of the store.
+
+ -- KeelLinux maintainers <admin@keellinux.org>  Mon, 07 Dec 2026 12:00:00 +0000
