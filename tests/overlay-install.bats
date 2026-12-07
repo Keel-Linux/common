@@ -64,6 +64,13 @@ teardown() {
         systemctl daemon-reload
     fi
     # a test that enabled a unit to play keel apply leaves it as it found it
+    # the CrowdSec stand-in of the restart test goes, and with it the
+    # failed state it may leave
+    if [ -e "$CROWDSEC_STAND_IN" ]; then
+        rm -rf "${CROWDSEC_STAND_IN%/*}" "$CROWDSEC_HUNG_ONCE"
+        systemctl daemon-reload
+        systemctl reset-failed crowdsec.service >/dev/null 2>&1 || true
+    fi
     if [ -n "${ENABLED_BY_TEST:-}" ]; then
         systemctl disable $ENABLED_BY_TEST >/dev/null 2>&1 || true
         if systemd_running; then
@@ -220,6 +227,52 @@ vip_stand_in() {
         "ExecStart=" "ExecStart=/bin/sleep infinity" "ExecStopPost=" \
         > "$VIP_STAND_IN"
     systemctl daemon-reload
+}
+
+# crowdsec.service with an ExecStartPre that hangs on its first run
+# only, and a short start timeout: the start of a loaded boot that times
+# out, made in 30 s, still long enough for the real start that follows.
+# The overlay's Restart= stays as it is: it is what the test is about.
+# keel-test.conf sorts after keel-overlay-crowdsec.conf, so its values
+# win. A runtime drop-in, which teardown removes.
+CROWDSEC_STAND_IN=/run/systemd/system/crowdsec.service.d/keel-test.conf
+CROWDSEC_HUNG_ONCE=/run/keel-test-crowdsec-hung-once
+
+crowdsec_stand_in() {
+    mkdir -p "${CROWDSEC_STAND_IN%/*}"
+    rm -f "$CROWDSEC_HUNG_ONCE"
+    printf '%s\n' "[Service]" "TimeoutStartSec=30" "RestartSec=1" \
+        "ExecStartPre=" \
+        "ExecStartPre=/bin/sh -c 'if [ ! -e $CROWDSEC_HUNG_ONCE ]; then : > $CROWDSEC_HUNG_ONCE; exec sleep infinity; fi'" \
+        > "$CROWDSEC_STAND_IN"
+    systemctl daemon-reload
+}
+
+# CROWDSEC_DROP_INS: the drop-in of each CrowdSec unit, as the overlay
+# installs it
+CROWDSEC_DROP_INS=(
+    /usr/lib/systemd/system/crowdsec.service.d/keel-overlay-crowdsec.conf
+    /usr/lib/systemd/system/crowdsec-firewall-bouncer.service.d/keel-overlay-crowdsec.conf
+)
+
+# assert_restart_drop_in UNIT
+# The values of the overlay's drop-in are the unit's own, as systemd
+# reads them (Keel-Linux/common#88)
+assert_restart_drop_in() {
+    local unit="$1"
+    run systemctl cat "$unit"
+    [ "$status" -eq 0 ]
+    grep -qx 'Restart=on-failure' <<<"$output"
+    systemd_running || return 0
+    run systemctl show --property=Restart --property=RestartUSec \
+        --property=TimeoutStartUSec --property=StartLimitIntervalUSec \
+        --property=StartLimitBurst "$unit"
+    echo "systemctl show $unit:"; echo "$output"
+    grep -qx 'Restart=on-failure' <<<"$output"
+    grep -qx 'RestartUSec=30s' <<<"$output"
+    grep -qx 'TimeoutStartUSec=5min' <<<"$output"
+    grep -qx 'StartLimitIntervalUSec=10min' <<<"$output"
+    grep -qx 'StartLimitBurst=5' <<<"$output"
 }
 
 invocation() {
@@ -520,13 +573,68 @@ assert_simple_state() {
 @test "an upgrade of the overlay keeps a unit that keel apply enabled" {
     enable_unit crowdsec.service
 
-    dpkg -i "$(with_version "$(overlay_deb crowdsec)" 0.1.1)"
+    dpkg -i "$(with_version "$(overlay_deb crowdsec)" 0.1.2+keeltest1)"
 
     run dpkg-query -W -f='${Version}' keel-overlay-crowdsec
-    [ "$output" = 0.1.1 ]
+    [ "$output" = 0.1.2+keeltest1 ]
     assert_enabled_state crowdsec.service enabled
     assert_active_state crowdsec.service active
     assert_enabled_state crowdsec-firewall-bouncer.service disabled
+    # postinst made systemd read the drop-ins again
+    assert_restart_drop_in crowdsec.service
+    dpkg -i "$(overlay_deb crowdsec)"
+}
+
+# ------------------------------------- CrowdSec after a failed start (#88)
+
+@test "the overlay ships a restart drop-in for each CrowdSec unit" {
+    local drop_in
+    for drop_in in "${CROWDSEC_DROP_INS[@]}"; do
+        run dpkg-query -S "$drop_in"
+        echo "$output"
+        [ "$status" -eq 0 ]
+        [ "$output" = "keel-overlay-crowdsec: $drop_in" ]
+    done
+}
+
+@test "each CrowdSec unit starts again after a failed start, with a limit only on fast failures" {
+    assert_restart_drop_in crowdsec.service
+    assert_restart_drop_in crowdsec-firewall-bouncer.service
+}
+
+@test "the bouncer still starts after crowdsec.service" {
+    systemd_running || skip "systemd does not run here"
+    run systemctl show --property=After --value crowdsec-firewall-bouncer.service
+    echo "$output"
+    [[ " $output " == *" crowdsec.service "* ]]
+    run systemctl show --property=Before --value crowdsec-firewall-bouncer.service
+    [[ " $output " == *" netfilter-persistent.service "* ]]
+}
+
+@test "crowdsec.service starts again after its ExecStartPre timed out" {
+    systemd_running || skip "systemd does not run here"
+    crowdsec_stand_in
+    ENABLED_BY_TEST="${ENABLED_BY_TEST:+$ENABLED_BY_TEST }crowdsec.service"
+    systemctl enable crowdsec.service
+    systemctl stop crowdsec.service
+    systemctl reset-failed crowdsec.service || true
+
+    systemctl start --no-block crowdsec.service
+
+    local waited=0 state restarts
+    while [ "$waited" -lt 150 ]; do
+        state="$(systemctl is-active crowdsec.service || true)"
+        [ "$state" = active ] && break
+        sleep 1
+        waited=$((waited + 1))
+    done
+    restarts="$(systemctl show --property=NRestarts --value crowdsec.service)"
+    systemctl status --no-pager crowdsec.service || true
+    echo "after ${waited} s: $state, NRestarts=$restarts"
+    [ "$state" = active ]
+    [ "$restarts" -ge 1 ]
+    # the first start was the one that hung, and timed out
+    [ -e "$CROWDSEC_HUNG_ONCE" ]
 }
 
 @test "an upgrade of keel-overlay-vip restarts a running controller, never stops it for good" {

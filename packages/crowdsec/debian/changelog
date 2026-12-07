@@ -1,3 +1,25 @@
+keel-overlay-crowdsec (0.1.2) trixie; urgency=medium
+
+  * crowdsec.service starts again after a failed start (common#88). On a
+    host with a high load at boot, its ExecStartPre configuration test
+    ran longer than the 90 s default, the start failed with "start-pre
+    operation timed out", and nothing started it again. A drop-in,
+    keel-overlay-crowdsec.conf, sets TimeoutStartSec=300, which covers
+    ExecStartPre, Restart=on-failure and RestartSec=30, with
+    StartLimitIntervalSec=600 and StartLimitBurst=5: a start that times
+    out never reaches the limit, and a configuration that fails at once
+    stops after 5 tries.
+  * crowdsec-firewall-bouncer.service gets a drop-in with the same values.
+    It starts after crowdsec.service but does not require it, so it can
+    fail when crowdsec is not there yet; now it starts again until
+    crowdsec is back. The bouncer still waits for the start of crowdsec,
+    which can now take up to 300 s, and netfilter-persistent waits for
+    the bouncer.
+  * postinst runs systemctl daemon-reload on every configuration, so a
+    running node reads the drop-ins at once. It starts nothing.
+
+ -- Marcos Mendez <mendez.foto@gmail.com>  Mon, 07 Dec 2026 12:00:00 +0000
+
 keel-overlay-crowdsec (0.1.1) trixie; urgency=medium
 
   * The manifest names no confconsole screen. It named
