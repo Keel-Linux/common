@@ -1,0 +1,33 @@
+#!/usr/bin/make -f
+# The overlay manifest, the units and the preset sit beside debian/
+# (docs/manifest-v1.md, "Kinds, and where each file lives") and are
+# installed under the names keel and systemd look them up by. The binary
+# is the garage package's (handbook decisions 0096 and 0103). keel writes
+# /etc/garage.toml and the Nginx file of the local endpoint; this package
+# ships neither.
+
+PKG = debian/keel-overlay-garage
+
+%:
+	dh $@
+
+execute_after_dh_auto_install:
+	install -D -m 0644 manifest.yaml \
+		$(PKG)/usr/share/keel/overlays/garage.yaml
+	install -D -m 0644 garage.service \
+		$(PKG)/usr/lib/systemd/system/garage.service
+	install -D -m 0644 keel-garage-repair.service \
+		$(PKG)/usr/lib/systemd/system/keel-garage-repair.service
+	install -D -m 0644 keel-garage-repair.timer \
+		$(PKG)/usr/lib/systemd/system/keel-garage-repair.timer
+	install -D -m 0644 keel-overlay-garage.preset \
+		$(PKG)/usr/lib/systemd/system-preset/20-keel-overlay-garage.preset
+
+# Installed disabled and stopped, the state of a simple installation:
+# keel spec apply enables the service with the overlay, after it wrote
+# /etc/garage.toml (decision 0041). --no-stop-on-upgrade: an upgrade
+# try-restarts the service where it runs (postinst), and starts it
+# nowhere it does not. The timer runs only while garage.service wants it.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade \
+		garage.service keel-garage-repair.timer

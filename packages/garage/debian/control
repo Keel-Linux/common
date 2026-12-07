@@ -1,0 +1,38 @@
+Source: keel-overlay-garage
+Section: admin
+Priority: optional
+Maintainer: KeelLinux maintainers <admin@keellinux.org>
+Uploaders: Marcos Mendez <mendez.foto@gmail.com>
+Build-Depends:
+ debhelper-compat (= 13),
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Vcs-Git: https://github.com/Keel-Linux/common.git -b 19.x [packages/garage]
+Vcs-Browser: https://github.com/Keel-Linux/common/tree/19.x/packages/garage
+
+Package: keel-overlay-garage
+Architecture: all
+Depends:
+ adduser,
+ curl,
+ garage (>= 2.6.0),
+ keel (>= 0.12.0),
+ keel-overlay-nginx,
+ keel-overlay-wireguard,
+ ${misc:Depends},
+Description: Keel overlay: Garage, the object store that writes by quorum
+ The Garage overlay of Keel Linux (handbook decision 0103): the unit that
+ runs the binary of the garage package as the garage user, a daily repair
+ of the tables and the blocks, and the overlay manifest keel reads,
+ installed as /usr/share/keel/overlays/garage.yaml (decision 0041).
+ .
+ Garage keeps one copy of each object in each of 3 zones and answers a
+ write when 2 zones have it. The S3 API and the RPC listen on the mesh
+ only, the admin API on the loopback.
+ .
+ The service is installed disabled and stopped, the state of a simple
+ installation. keel writes /etc/garage.toml from the object_store section
+ of the spec and enables the overlay; with no configuration the service
+ does not start. keel also renders the Nginx file of the local endpoint
+ of the applications. A purge keeps /var/lib/garage, which holds a copy
+ of the objects.

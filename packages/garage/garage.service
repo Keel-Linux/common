@@ -1,0 +1,36 @@
+[Unit]
+Description=Garage, the object store of Keel (0103)
+Documentation=https://garagehq.deuxfleurs.fr/documentation/
+# keel writes the configuration from the object_store section of the
+# spec; with no configuration there is nothing to start
+ConditionPathExists=/etc/garage.toml
+# Garage binds to the address of the node on the mesh: keel orders the
+# unit after the WireGuard interface of the spec with a drop-in, as it
+# does for etcd. Until the address is there, the start fails and systemd
+# tries again every 2 s, with no limit
+After=network-online.target
+Wants=network-online.target keel-garage-repair.timer
+StartLimitIntervalSec=0
+
+[Service]
+User=garage
+Group=garage
+ExecStart=/usr/bin/garage -c /etc/garage.toml server
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/garage
+
+[Install]
+WantedBy=multi-user.target

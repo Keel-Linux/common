@@ -3,7 +3,8 @@
 # because Forgejo runs a called workflow on the runner of the caller.
 # The overlay packages of packages/ (handbook decision 0041, first
 # implementation, steps 2 and 6). The checks are "build / trixie",
-# "install / trixie", "syncthing / trixie" and "web / trixie".
+# "install / trixie", "syncthing / trixie", "garage / trixie" and
+# "web / trixie".
 #
 # Every job runs in a Debian trixie system container, an unprivileged LXC
 # container with its own systemd on the self-hosted runner keel-lxc-1,
@@ -38,6 +39,14 @@
 # systemd-networkd, its socket and wait-online are masked, not enabled
 # after the presets of a first boot and an enable, and none of them is in
 # systemctl --failed.
+#
+# garage: the Garage overlay of decision 0103 on a booted trixie container,
+# then tests/overlay-garage.bats. The garage package of decision 0096 is
+# not published and its repository does not exist yet, so the overlay is
+# installed with dpkg --force-depends next to keel, keel-overlay-wireguard
+# and keel-overlay-nginx, and the suite puts a stub at /usr/bin/garage.
+# keel is built from the pinned commit below, the keel that reads the
+# manifest (0.23.133). No apt run comes after the forced installation.
 #
 # web: the three Web overlays installed with their dependencies on a booted
 # trixie container, then tests/overlay-web.bats: Nginx, Coraza on, off,
@@ -190,6 +199,39 @@ jobs:
           ./dist/keel-overlay-wireguard_*.deb \
           ./dist/keel-overlay-syncthing_*.deb
         KEEL_OVERLAY_INSTALL_TEST=1 bats tests/overlay-syncthing.bats
+
+  garage:
+    needs: build
+    runs-on: keel-lxc
+    uses: keel-linux/.github/.github/workflows/lxc-trixie.yml@main
+    with:
+      systemd: true
+      timeout: 30
+      download: overlay-debs
+      download-dir: dist
+      run: |
+        KEEL_COMMIT=4a8d0c82d5c4762c1eeddd47f684499031c775d7
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends \
+          ca-certificates git bats build-essential debhelper curl \
+          python3-yaml adduser
+        mkdir -p /tmp/deps
+        src=/tmp/src/keel
+        git init -q "$src"
+        git -C "$src" fetch -q --depth 1 \
+          "https://github.com/Keel-Linux/keel.git" "$KEEL_COMMIT"
+        git -C "$src" checkout -q FETCH_HEAD
+        apt-get build-dep -y -qq --no-install-recommends "$src"
+        (cd "$src" && DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -us -uc -b)
+        mv /tmp/src/keel_*.deb /tmp/deps/
+        apt-get install -y -q --no-install-recommends /tmp/deps/keel_*.deb \
+          ./dist/keel-overlay-wireguard_*.deb \
+          ./dist/keel-overlay-nginx_*.deb
+        # garage (>= 2.6.0) is not in any archive yet: the only unmet
+        # dependency, and the suite stubs its binary
+        dpkg -i --force-depends ./dist/keel-overlay-garage_*.deb
+        KEEL_OVERLAY_INSTALL_TEST=1 OVERLAY_DEBS="$PWD/dist" \
+          bats tests/overlay-garage.bats
 
   web:
     needs: build

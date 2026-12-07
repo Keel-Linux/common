@@ -1,0 +1,37 @@
+#!/bin/sh
+# keel-overlay-garage: create the garage user and its directories, and
+# restart the service on an upgrade where it runs, so a unit change or a
+# new binary lands without a manual restart.
+set -e
+
+USER=garage
+HOME_DIR=/var/lib/garage
+
+if [ "$1" = configure ]; then
+    if ! getent passwd "$USER" >/dev/null; then
+        adduser --system --group --home "$HOME_DIR" --no-create-home \
+            --shell /usr/sbin/nologin "$USER"
+    fi
+    # the home holds one copy of each object (data) and the metadata of
+    # this node (meta); keel names both in /etc/garage.toml. Made only
+    # when missing: an upgrade keeps what is there
+    for dir in "$HOME_DIR" "$HOME_DIR/data" "$HOME_DIR/meta"; do
+        if [ ! -d "$dir" ]; then
+            install -d -m 0700 -o "$USER" -g "$USER" "$dir"
+        fi
+    done
+fi
+
+if [ "$1" = configure ] || [ "$1" = triggered ]; then
+    if [ -d /run/systemd/system ] && [ -n "$2" ]; then
+        # an upgrade, of this package or of the binary (debian/triggers):
+        # land the new files without a manual restart. One node restarts;
+        # the 2 other zones keep the quorum
+        systemctl --system daemon-reload >/dev/null || true
+        deb-systemd-invoke try-restart garage.service || true
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

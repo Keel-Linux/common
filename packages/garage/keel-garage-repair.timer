@@ -1,0 +1,14 @@
+# keel-overlay-garage: the repair once a day, while Garage runs. The timer
+# belongs to garage.service: the service wants it and this timer is part
+# of it, so it starts and stops with the service. It has no install
+# section of its own, so nothing enables it by itself (handbook decision
+# 0041: an overlay's units are off until keel spec apply enables the
+# overlay). The random delay keeps the 3 zones from repairing together.
+[Unit]
+Description=Garage: repair the tables and the blocks once a day
+PartOf=garage.service
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=4h
+Persistent=true

@@ -1,0 +1,38 @@
+manifest_version: 1
+kind: overlay
+name: garage
+title: Garage
+summary: The object store that writes by quorum on 2 of 3 zones (0103)
+# the mesh carries the RPC and the S3 API; Nginx carries the local
+# endpoint of the applications, 127.0.0.1:3909, which keel renders as
+# /etc/nginx/conf.d/keel-garage-endpoint.conf, since its upstreams are the
+# peers of the spec. That file says `coraza off;`: the WAF is on for the
+# whole http block and refuses the S3 PUTs with 403 (0103, evidence,
+# finding 6). This package ships no Nginx file.
+requires: [wireguard, nginx]
+provides: {engine: s3}
+processes:
+  - name: garage
+    unit: garage.service
+    listen:
+      # the S3 API and the RPC between the nodes, on the overlay only: keel
+      # opens them on wg0 (0097), and a rule added by hand does not last
+      # (0103, evidence, finding 5). Garage binds to the address of the
+      # node on wg0, never to the VIP (finding 8)
+      - {port: 3900, protocol: tcp, expose: mesh}
+      - {port: 3901, protocol: tcp, expose: mesh}
+      # the admin API, on the loopback only
+      - {address: "::1", port: 3903, protocol: tcp, expose: loopback}
+checks:
+  # the process: the admin API answers. Restart when it does not
+  - {name: garage-admin, process: garage, type: tcp, address: loopback,
+     port: 3903, on_failure: restart}
+  # the quorum: /health answers 503 when some partitions have no quorum,
+  # also on a node that runs well while 2 of 3 zones are down. A restart
+  # of this node does not help there, so it only alerts
+  - {name: garage-health, process: garage, type: http, address: loopback,
+     port: 3903, path: /health, expect: 200, on_failure: alert}
+data:
+  # one of the three copies of each object: Garage replicates it, and the
+  # backup set is the application's (0103, section 8)
+  - {path: /var/lib/garage, replication: native, backup: none}
